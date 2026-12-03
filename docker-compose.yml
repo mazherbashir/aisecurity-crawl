@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: raggen-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: raggen
+      POSTGRES_USER: raggen
+      POSTGRES_PASSWORD: raggen_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - raggen_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U raggen -d raggen"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  raggen_pgdata:
