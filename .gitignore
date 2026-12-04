@@ -1,6 +1,7 @@
 # Backend / Maven / Java
 backend/target/
 backend/data/
+backend/src/main/resources/static/
 *.class
 *.jar
 *.war

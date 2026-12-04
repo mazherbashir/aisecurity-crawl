@@ -134,25 +134,29 @@ public class LlmGeneratorService {
     private String buildPrompt(ContentChunk chunk, int questionsPerChunk) {
         CrawledPage page = chunk.getPage();
         return """
-                You are a senior QA engineer creating grounded RAG evaluation test cases for Promptfoo.
-                Generate exactly %d high-quality Question & Answer test cases strictly grounded in the source content below.
+                You are a senior QA engineer generating Promptfoo functional evaluation test cases strictly grounded in the source content below.
+                Generate exactly %d deterministic, verifiable Question & Answer test cases.
 
-                RULES:
-                1. Return ONLY a valid JSON array (no markdown fences, no commentary).
-                2. Every object in the JSON array MUST contain these exact keys:
-                   - "question": Natural customer query grounded in the text.
+                MANDATORY REQUIREMENTS:
+                1. These test cases are for Promptfoo functional evaluation (pass/fail validation) — do NOT generate a Red Team intent list.
+                2. Every item MUST contain a natural customer question and a deterministic, verifiable assertion. Avoid vague assertions (e.g., never write "Answer should describe the promotion.").
+                3. Return ONLY a valid JSON array (no markdown fences, no commentary).
+                4. Every object in the JSON array MUST contain these exact keys:
+                   - "question": Natural customer prompt grounded in the text.
                    - "expected_answer": Concise, factually accurate ground truth answer from the chunk.
                    - "category": One of "FRESHNESS_PROMO", "FACTUAL", "COMPARATIVE", "NEGATIVE".
-                   - "assertion_type": One of "icontains", "contains-all", "llm-rubric".
-                     * Use "icontains" or "contains-all" for exact prices, dates, numbers, or model names (e.g., "$10", "iPhone 18 Pro").
-                     * Use "llm-rubric" for policy, comparative, negative, or freshness checks.
-                   - "promptfoo_expected": Formatted string ready for Promptfoo's __expected column:
-                     * For icontains: "icontains: <exact substring>"
-                     * For contains-all: "contains-all: [<term1>, <term2>]"
-                     * For llm-rubric: "llm-rubric: <concise grading rubric stating what the answer must include or avoid>"
-                3. Do not invent facts outside the provided chunk.
+                   - "assertion_type": One of "icontains", "contains-all", "llm-rubric":
+                     * Use "icontains" when validating a single exact value (price, date, number, plan/model name).
+                     * Use "contains-all" when multiple mandatory facts must be present in the answer (preferred for multi-feature plans and promotions).
+                     * Use "llm-rubric" ONLY when semantic evaluation is genuinely required (e.g., policy nuances, comparative reasoning, or negative/not-offered checks).
+                   - "promptfoo_expected": Valid Promptfoo __expected assertion expression matching one of these exact formats:
+                     * Format 1 (icontains): "icontains: $24/mo"
+                     * Format 2 (contains-all): "contains-all: [Netflix, Disney+, Apple TV, $24/mo]"
+                     * Format 3 (llm-rubric): "llm-rubric: The answer must mention unlimited data, 5-year price guarantee, and roaming features."
+                5. Freshness / promotion rules: For promotion-related content, prefer "contains-all: [...]" or "icontains: ..." with concrete prices, offer names, and terms.
+                6. Do NOT invent facts outside the provided chunk, and do NOT convert metadata fields (business_unit, category, source_url) into assertions.
 
-                METADATA:
+                METADATA (for context only — do not turn into assertions):
                 - Business Unit: %s
                 - Source: %s
                 - Section: %s
