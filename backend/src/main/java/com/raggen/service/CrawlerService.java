@@ -55,9 +55,22 @@ public class CrawlerService {
         boolean renderJs = request.resolvedRenderJs();
 
         Set<String> visited = new HashSet<>();
+        // Skip URLs already crawled in this project to prevent duplicates across runs
+        for (CrawledPage existing : crawledPageRepository.findByProjectIdOrderByIngestedAtDesc(project.getId())) {
+            String existingNorm = normalizeUrl(existing.getSourceUrlOrFilename());
+            if (existingNorm != null) {
+                visited.add(existingNorm);
+            }
+        }
+
         Deque<UrlDepth> queue = new ArrayDeque<>();
-        queue.add(new UrlDepth(normalizedSeed, 0));
-        visited.add(normalizedSeed);
+        if (!visited.contains(normalizedSeed)) {
+            queue.add(new UrlDepth(normalizedSeed, 0));
+            visited.add(normalizedSeed);
+        } else {
+            // Still allow seed to be queued for link discovery if user re-crawls from root
+            queue.add(new UrlDepth(normalizedSeed, 0));
+        }
 
         List<PageResponse> savedPages = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
@@ -83,6 +96,19 @@ public class CrawlerService {
                     if (doc == null) {
                         continue;
                     }
+
+                    // Deduplicate by final redirected URL or canonical URL
+                    String finalUrl = normalizeUrl(doc.location());
+                    String canonicalHref = doc.select("link[rel=canonical]").attr("abs:href");
+                    String canonicalUrl = (canonicalHref != null && !canonicalHref.isBlank())
+                            ? normalizeUrl(canonicalHref)
+                            : finalUrl;
+                    String effectiveUrl = (canonicalUrl != null) ? canonicalUrl : current.url();
+
+                    if (!effectiveUrl.equals(current.url()) && visited.contains(effectiveUrl)) {
+                        continue;
+                    }
+                    visited.add(effectiveUrl);
 
                     // Discover same-domain links before stripping nav/footer if we haven't reached maxDepth
                     if (current.depth() < maxDepth) {
@@ -113,8 +139,8 @@ public class CrawlerService {
                     page.setProject(project);
                     page.setBusinessUnit(businessUnit);
                     page.setSourceType(SourceType.WEB_CRAWL);
-                    page.setSourceUrlOrFilename(current.url());
-                    page.setPageTitle((title == null || title.isBlank()) ? current.url() : title.trim());
+                    page.setSourceUrlOrFilename(effectiveUrl);
+                    page.setPageTitle((title == null || title.isBlank()) ? effectiveUrl : title.trim());
                     page.setCleanedMarkdown(markdown);
                     page.setTokenEstimate(chunkingService.estimateTokens(markdown));
                     page.setSelectedForQa(true);
@@ -350,13 +376,21 @@ public class CrawlerService {
                 trimmed = "https://" + trimmed;
             }
             URI uri = URI.create(trimmed);
+            String path = (uri.getPath() == null || uri.getPath().isBlank()) ? "/" : uri.getPath();
+            if (path.endsWith("/index.html")) {
+                path = path.substring(0, path.length() - "index.html".length());
+            } else if (path.endsWith("/index.htm")) {
+                path = path.substring(0, path.length() - "index.htm".length());
+            }
+            String cleanedQuery = stripTrackingParams(uri.getQuery());
+
             URI normalized = new URI(
                     uri.getScheme().toLowerCase(),
                     uri.getUserInfo(),
                     uri.getHost().toLowerCase(),
                     uri.getPort(),
-                    uri.getPath() == null || uri.getPath().isBlank() ? "/" : uri.getPath(),
-                    uri.getQuery(),
+                    path,
+                    cleanedQuery,
                     null // strip fragment
             );
             String result = normalized.toString();
@@ -367,6 +401,24 @@ public class CrawlerService {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private String stripTrackingParams(String query) {
+        if (query == null || query.isBlank()) {
+            return null;
+        }
+        List<String> kept = new ArrayList<>();
+        for (String param : query.split("&")) {
+            if (param.isBlank()) continue;
+            String key = param.contains("=") ? param.substring(0, param.indexOf('=')).toLowerCase() : param.toLowerCase();
+            if (key.startsWith("utm_") || key.equals("icid") || key.equals("intcmp")
+                    || key.equals("fbclid") || key.equals("gclid") || key.equals("ref")
+                    || key.equals("mc_cid") || key.equals("mc_eid")) {
+                continue;
+            }
+            kept.add(param);
+        }
+        return kept.isEmpty() ? null : String.join("&", kept);
     }
 
     private record UrlDepth(String url, int depth) {}
